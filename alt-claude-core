@@ -23,9 +23,12 @@ CREDENTIALS_DIR="${ALT_CLAUDE_CREDENTIALS_DIR:-$HOME/.config/credentials/persona
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODEL_STATE="${ALT_CLAUDE_MODEL_STATE_BIN:-$SELF_DIR/alt-claude-model-state}"
 [[ -f "$MODEL_STATE" || -x "$MODEL_STATE" ]] || MODEL_STATE="$SELF_DIR/tools/model-state.py"
+MODEL_TIERS="${ALT_CLAUDE_MODEL_TIERS:-$SELF_DIR/model-tiers.conf}"
+CREDENTIALS_DOC_URL="${ALT_CLAUDE_CREDENTIALS_DOC_URL:-https://github.com/EDortta/alt-claude/blob/development/docs/credentials.md}"
 
 USE=""
 MODEL=""
+MODEL_TIER=""
 REPORT_USAGE=0
 
 CLAUDE_ARGS=()
@@ -56,6 +59,10 @@ alt-claude options:
   --user=PROVIDER
   --model MODEL
   --model=MODEL
+  --heavy                  classe de maior capacidade
+  --medium                 classe intermediária
+  --light                  classe leve/rápida
+  --tier TIER              forma explícita: heavy, medium ou light
   --yolo
   --list
   --usage
@@ -76,20 +83,45 @@ die() {
     exit 1
 }
 
+[[ -r "$MODEL_TIERS" ]] || die "mapeamento de classes de modelo não encontrado: $MODEL_TIERS"
+# shellcheck disable=SC1090
+source "$MODEL_TIERS"
+
 have() {
     command -v "$1" >/dev/null 2>&1
+}
+
+credential_error() {
+    local provider="$1"
+    local file="${CREDENTIALS_DIR}/${provider}.env"
+    local detail="${2:-}"
+    echo "Credenciais para o provider '$provider' não estão presentes ou completas." >&2
+    echo "Coloque-as em: $file" >&2
+    [[ -n "$detail" ]] && echo "Necessário: $detail" >&2
+    echo "Exemplo: $CREDENTIALS_DOC_URL (procure o exemplo de ${provider}.env)." >&2
+    exit 1
 }
 
 load_credentials() {
     local provider="$1"
     local file="${CREDENTIALS_DIR}/${provider}.env"
 
-    [ -r "$file" ] || die "credencial não encontrada: $file"
+    [ -r "$file" ] || credential_error "$provider" "arquivo ausente"
 
     set -a
     # shellcheck disable=SC1090
     source "$file"
     set +a
+}
+
+require_credential() {
+    local provider="$1"
+    shift
+    local variable
+    for variable in "$@"; do
+        [[ -n "${!variable:-}" ]] && return 0
+    done
+    credential_error "$provider" "uma destas variáveis: $*"
 }
 
 resolve_copilot_api_home() {
@@ -169,6 +201,7 @@ json_field() {
     local path="$1"
     python3 -c '
 import json, sys
+import os
 path = sys.argv[1].split(".")
 try:
     obj = json.load(sys.stdin)
@@ -468,6 +501,27 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
 
+        --heavy|--medium|--light)
+            tier="${1#--}"
+            [[ -z "$MODEL_TIER" || "$MODEL_TIER" == "$tier" ]] || die "--heavy, --medium e --light são mutuamente excludentes"
+            MODEL_TIER="$tier"
+            shift
+            ;;
+
+        --tier)
+            [ "$#" -ge 2 ] || die "--tier requer heavy, medium ou light"
+            [[ -z "$MODEL_TIER" || "$MODEL_TIER" == "$2" ]] || die "classes de modelo conflitantes"
+            MODEL_TIER="$2"
+            shift 2
+            ;;
+
+        --tier=*)
+            tier="${1#*=}"
+            [[ -z "$MODEL_TIER" || "$MODEL_TIER" == "$tier" ]] || die "classes de modelo conflitantes"
+            MODEL_TIER="$tier"
+            shift
+            ;;
+
         --yolo)
             CLAUDE_ARGS+=("--dangerously-skip-permissions")
             shift
@@ -519,6 +573,23 @@ fi
     usage
     exit 1
 }
+
+case "$MODEL_TIER" in
+    "") ;;
+    heavy|medium|light) ;;
+    *) die "classe de modelo inválida: $MODEL_TIER (use heavy, medium ou light)" ;;
+esac
+
+if [[ -n "$MODEL_TIER" && -n "$MODEL" ]]; then
+    die "--model e --heavy/--medium/--light não podem ser usados juntos"
+fi
+
+if [[ -n "$MODEL_TIER" ]]; then
+    MODEL="$(tier_candidates "$USE" "$MODEL_TIER" | sed -n '1p')" || true
+    [[ -n "$MODEL" ]] || die "não há tradução configurada para --$MODEL_TIER no provider '$USE'"
+    export ALT_CLAUDE_LOGICAL_TIER="$MODEL_TIER"
+    echo "alt-claude: classe --$MODEL_TIER traduzida para provider=$USE model=$MODEL" >&2
+fi
 
 have claude || die "claude não está no PATH"
 
@@ -901,13 +972,73 @@ raise SystemExit(2)
     export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     echo "alt-claude: codex isolated from copilot; model=$selected_model" >&2
 
-    set_all_models "$selected_model"
+    # Claude Code's built-in registry does not know gateway-specific Codex
+    # IDs. Supply the live gateway catalog as picker entries and make the
+    # entries inherit a known Claude capability profile. The real gateway ID
+    # remains unchanged in every request.
+    local picker_models picker_settings context_window
+    picker_models="$(curl -fsS -H "User-Agent: claude-code/alt-claude" \
+        "${base_url}/v1/models" 2>/dev/null || true)"
+    context_window="$(PICKER_SELECTED="$selected_model" python3 -c '
+import json, os, sys
+selected = os.environ.get("PICKER_SELECTED", "")
+try:
+    obj = json.load(sys.stdin)
+except Exception:
+    obj = {}
+for item in obj.get("data", []):
+    if not isinstance(item, dict):
+        continue
+    model_id = item.get("id")
+    bare = selected.removeprefix("codex/")
+    if model_id == selected or model_id == bare or (isinstance(model_id, str) and (model_id.endswith(bare) or model_id.endswith("my-claude-" + bare + "[1m]"))):
+        value = item.get("context_window") or item.get("input_limit")
+        if isinstance(value, int) and value > 0:
+            print(value)
+        break
+' <<<"$picker_models")"
+    if [[ "$context_window" =~ ^[0-9]+$ ]]; then
+        export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$context_window"
+    fi
+    picker_settings="$(PICKER_SELECTED="$selected_model" python3 -c '
+import json, os, sys
+selected = os.environ.get("PICKER_SELECTED", "")
+try:
+    obj = json.load(sys.stdin)
+except Exception:
+    obj = {}
+options = []
+seen = set()
+for item in obj.get("data", []):
+    if not isinstance(item, dict):
+        continue
+    model = item.get("id")
+    if not isinstance(model, str) or not model or "image" in model.lower() or model in seen:
+        continue
+    seen.add(model)
+    options.append({"model": model, "label": item.get("display_name") or item.get("name") or model, "behavesAs": "claude-sonnet-5"})
+if selected and selected not in seen:
+    options.insert(0, {"model": selected, "label": selected, "behavesAs": "claude-sonnet-5"})
+print(json.dumps({"modelPicker": {"options": options}}, separators=(",", ":")))
+' <<<"$picker_models")"
+    if [[ -n "$picker_settings" && "$picker_settings" != '{"modelPicker":{"options":[]}}' ]]; then
+        CLAUDE_ARGS+=(--settings "$picker_settings")
+    fi
+
+    # Keep the initial model as a Claude Code CLI setting instead of exporting
+    # ANTHROPIC_MODEL/ANTHROPIC_DEFAULT_*_MODEL. Those environment variables
+    # take precedence over /model and pin the session to one Codex model.
+    unset ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL \
+        ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL \
+        ANTHROPIC_DEFAULT_FABLE_MODEL CLAUDE_CODE_SUBAGENT_MODEL || true
+    export ALT_CLAUDE_ACTIVE_MODEL="$selected_model"
+    CLAUDE_ARGS+=(--model "$selected_model")
 }
 
 start_openrouter() {
     load_credentials openrouter
 
-    : "${OPENROUTER_API_KEY:?OPENROUTER_API_KEY não definida}"
+    require_credential openrouter OPENROUTER_API_KEY
 
     export ANTHROPIC_BASE_URL="https://openrouter.ai/api"
     export ANTHROPIC_AUTH_TOKEN="$OPENROUTER_API_KEY"
@@ -934,7 +1065,7 @@ start_openrouter() {
 start_kimi() {
     load_credentials kimi
 
-    : "${KIMI_API_KEY:?KIMI_API_KEY não definida}"
+    require_credential kimi KIMI_API_KEY
 
     local selected_model="${MODEL:-k3-256k}"
 
@@ -954,7 +1085,7 @@ start_grok() {
     load_credentials grok
 
     local grok_key="${GROK_API_KEY:-${XAI_API_KEY:-}}"
-    [[ -n "$grok_key" ]] || die "GROK_API_KEY/XAI_API_KEY não definida em ${CREDENTIALS_DIR}/grok.env"
+    [[ -n "$grok_key" ]] || credential_error grok "GROK_API_KEY ou XAI_API_KEY"
 
     selected_model="${MODEL:-${GROK_MODEL:-grok-build-0.1}}"
 
@@ -1062,27 +1193,27 @@ start_anthropic_native() {
 
 start_groq() {
     load_credentials groq
-    : "${GROQ_API_KEY:?GROQ_API_KEY não definida}"
+    require_credential groq GROQ_API_KEY
     start_openai_compat groq "https://api.groq.com/openai/v1" "$GROQ_API_KEY" "openai/gpt-oss-120b" "${ALT_CLAUDE_GROQ_PORT:-8791}"
 }
 
 start_cohere() {
     load_credentials cohere
-    : "${COHERE_API_KEY:?COHERE_API_KEY não definida}"
+    require_credential cohere COHERE_API_KEY
     start_openai_compat cohere "https://api.cohere.com/compatibility/v1" "$COHERE_API_KEY" "north-mini-code-1-0" "${ALT_CLAUDE_COHERE_PORT:-8792}"
 }
 
 start_google() {
     load_credentials google
     local key="${GOOGLE_AI_STUDIO_API_KEY:-${GEMINI_API_KEY:-}}"
-    [[ -n "$key" ]] || die "GOOGLE_AI_STUDIO_API_KEY/GEMINI_API_KEY não definida"
+    [[ -n "$key" ]] || credential_error google "GOOGLE_AI_STUDIO_API_KEY ou GEMINI_API_KEY"
     start_openai_compat google "https://generativelanguage.googleapis.com/v1beta/openai" "$key" "gemini-3.8-flash" "${ALT_CLAUDE_GOOGLE_PORT:-8793}"
 }
 
 start_nvidia() {
     load_credentials nvidia
     local key="${NVIDIA_NIM_API_KEY:-${NVIDIA_API_KEY:-}}"
-    [[ -n "$key" ]] || die "NVIDIA_NIM_API_KEY/NVIDIA_API_KEY não definida"
+    [[ -n "$key" ]] || credential_error nvidia "NVIDIA_NIM_API_KEY ou NVIDIA_API_KEY"
     start_openai_compat nvidia "https://integrate.api.nvidia.com/v1" "$key" "deepseek-ai/deepseek-v4.1-flash" "${ALT_CLAUDE_NVIDIA_PORT:-8794}"
 }
 
@@ -1092,13 +1223,13 @@ start_kilo() {
 
 start_freeinference() {
     load_credentials freeinference
-    : "${FREEINFERENCE_API_KEY:?FREEINFERENCE_API_KEY não definida}"
+    require_credential freeinference FREEINFERENCE_API_KEY
     start_anthropic_native freeinference "https://freeinference.org/anthropic" "$FREEINFERENCE_API_KEY" "glm-5.3-flash"
 }
 
 start_aihubmix() {
     load_credentials aihubmix
-    : "${AIHUBMIX_API_KEY:?AIHUBMIX_API_KEY não definida}"
+    require_credential aihubmix AIHUBMIX_API_KEY
     start_anthropic_native aihubmix "https://aihubmix.com" "$AIHUBMIX_API_KEY" "coding-glm-5.3-flash-free"
 }
 
@@ -1269,7 +1400,7 @@ PY
     return "$status"
 }
 
-actual_model="${ANTHROPIC_MODEL:-${MODEL:-unknown}}"
+actual_model="${ALT_CLAUDE_ACTIVE_MODEL:-${ANTHROPIC_MODEL:-${MODEL:-unknown}}}"
 if [[ -f "$MODEL_STATE" || -x "$MODEL_STATE" ]]; then
     python3 "$MODEL_STATE" check-enabled "$actual_model"
     if [[ "${ALT_CLAUDE_NO_RECORD_USE:-0}" != "1" ]]; then
@@ -1277,7 +1408,8 @@ if [[ -f "$MODEL_STATE" || -x "$MODEL_STATE" ]]; then
             --profile "${ALT_CLAUDE_ACTIVE_PROFILE:-}" \
             --provider "$USE" \
             --model "$actual_model" \
-            --route "$USE" >/dev/null
+            --route "$USE" \
+            --tier "${ALT_CLAUDE_LOGICAL_TIER:-}" >/dev/null
     fi
 fi
 

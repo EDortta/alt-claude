@@ -29,18 +29,19 @@ USO PRINCIPAL
   alt-claude policy COMANDO [argumentos]
   alt-claude --use PROVIDER [opções] [argumentos do Claude Code]
 
-ATALHOS
-  alt-claude-<perfil> [opções]
-
-  Os atalhos são compatibilidade/conveniência. Exemplo:
-    alt-claude-north-mini-code --yolo
-  equivale a:
-    alt-claude --profile north-mini-code --yolo
+INTERFACE
+  Use sempre alt-claude --profile <perfil> ou alt-claude --use <provider>.
+  Aliases alt-claude-<perfil> são opcionais e só são instalados quando
+  ALT_CLAUDE_INSTALL_COMPAT_ALIASES=1.
 
 OPÇÕES COMUNS
   --profile NAME           usa um perfil/modelo do catálogo
   --use PROVIDER           usa provider diretamente
   --model MODEL            sobrescreve o modelo no modo --use
+  --heavy                  classe de maior capacidade
+  --medium                 classe intermediária
+  --light                  classe leve/rápida
+  --tier TIER              forma explícita: heavy, medium ou light
   --yolo                   não pede aprovação para ações do Claude Code
                            (traduzido para --dangerously-skip-permissions)
   --resume ID              retoma uma sessão Claude Code existente

@@ -160,7 +160,7 @@ alt-claude profiles</code></pre><div class="install-success"><span>✓</span> Pe
         <details><summary>O que acontece quando uma sessão fica grande demais?<span aria-hidden="true"></span></summary><p>O perfil tem um limite seguro. No resume, o alt-claude mede o JSONL local e pode bloquear antes que o provider devolva erro. Se já passou do ponto, use <code>alt-claude compact SESSION_ID</code>.</p></details>
         <details><summary>Posso impedir um modelo de tocar um repositório?<span aria-hidden="true"></span></summary><p>Sim. <code>.alt-claude/config</code> pode negar profiles, providers e classes de privacidade. A política é verificada antes da chamada externa.</p></details>
         <details><summary>Os modelos gratuitos são seguros para código privado?<span aria-hidden="true"></span></summary><p>Não assumimos isso. O catálogo separa <code>sensitive_ok</code>, <code>review</code> e <code>public_only</code>. O padrão é conservador.</p></details>
-        <details><summary>Os antigos alt-claude-nemotron, alt-claude-laguna etc. sumiram?<span aria-hidden="true"></span></summary><p>Não. Continuam instalados como atalhos de compatibilidade, mas delegam para a interface unificada.</p></details>
+        <details><summary>Os antigos alt-claude-nemotron, alt-claude-laguna etc. sumiram?<span aria-hidden="true"></span></summary><p>Por padrão, sim: a interface pública é apenas <code>alt-claude</code>. Os atalhos podem ser reinstalados explicitamente com <code>ALT_CLAUDE_INSTALL_COMPAT_ALIASES=1 ./install.sh</code>.</p></details>
       </div>
     </section>
 

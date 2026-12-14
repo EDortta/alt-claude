@@ -14,6 +14,11 @@ Override it with:
 export ALT_CLAUDE_CREDENTIALS_DIR=/custom/path
 ```
 
+When a selected provider needs a credential that is absent, the launcher reports
+the exact file path, the required variable, and this document as the example.
+The provider profile itself remains available; only its launch is blocked until
+the credential is configured.
+
 Expected files:
 
 ```text

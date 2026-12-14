@@ -7,7 +7,7 @@ alt-claude is a Bash launcher for Claude Code with Python helpers for project po
 | [`alt-claude`](../alt-claude) | Routes help, profile listing, usage, policy, and offline compaction. Dispatches `--profile` and direct provider calls. |
 | [`alt-claude-profile`](../alt-claude-profile) | Loads the profile, checks project policy and resume size, and handles OpenRouter free-route preflight and fallback. |
 | [`alt-claude-core`](../alt-claude-core) | Configures provider credentials, endpoints, and local proxies. Maps `--yolo` and forwards Claude Code arguments. |
-| [`install.sh`](../install.sh) | Installs the launcher and helpers and generates compatibility commands from `profiles/*.env`. |
+| [`install.sh`](../install.sh) | Installs the launcher and helpers, copies profiles, and optionally generates compatibility commands from `profiles/*.env`. |
 
 A profile launch checks whether the model is enabled and checks the selected profile against project policy before network activity. It then checks the local transcript when an explicit resume ID is available. An eligible OpenRouter free route runs a minimal preflight unless the daily quota marker is already current. Normal launches and fallback launches both return through the public CLI for the direct provider check before entering the core.
 

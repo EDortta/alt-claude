@@ -14,6 +14,8 @@ mkdir -p "$BIN_DIR" "$DATA_DIR" "$CREDS" "$TEST_HOME"
 
 python3 -m py_compile "$ROOT/tools/session-compact.py" "$ROOT/tools/project-policy.py" "$ROOT/tools/model-state.py" "$ROOT/tools/performance.py" "$ROOT/tools/xai-anthropic-bridge.py" "$ROOT/tools/openai-anthropic-bridge.py" "$ROOT/scripts/test-free-models.py"
 bash -n "$ROOT/alt-claude" "$ROOT/alt-claude-core" "$ROOT/alt-claude-profile" "$ROOT/install.sh"
+[[ -r "$ROOT/model-tiers.conf" ]] || { echo "Falha: tabela de classes de modelo ausente" >&2; exit 1; }
+grep -q 'mutuamente excludentes' "$ROOT/alt-claude-core" || { echo "Falha: classes de modelo não são exclusivas" >&2; exit 1; }
 grep -q 'providers.setdefault("github-copilot", {})\["enabled"\] = False' "$ROOT/alt-claude-core" || { echo "Falha: Codex não desabilita Copilot no runtime isolado" >&2; exit 1; }
 grep -q 'providers.setdefault("codex", {})\["enabled"\] = True' "$ROOT/alt-claude-core" || { echo "Falha: Codex nativo do copilot-api não é habilitado" >&2; exit 1; }
 grep -q 'providers.setdefault("codex", {})\["enabled"\] = False' "$ROOT/alt-claude-core" || { echo "Falha: Copilot não desabilita Codex no runtime isolado" >&2; exit 1; }
@@ -28,6 +30,10 @@ grep -q '"codex/my-claude-gpt-5.6-terra\[1m\]"' "$ROOT/alt-claude-core" || { ech
 grep -q '"codex/gpt-5.6-terra"' "$ROOT/alt-claude-core" || { echo "Falha: preferência Codex não cobre IDs bare atuais do gateway" >&2; exit 1; }
 grep -q '/codex/v1/models' "$ROOT/alt-claude-core" || { echo "Falha: Codex não consulta o endpoint específico de modelos" >&2; exit 1; }
 grep -q 'refresh token' "$ROOT/alt-claude-core" || { echo "Falha: Codex não explica falha de renovação OAuth" >&2; exit 1; }
+grep -q 'CLAUDE_ARGS+=(--model "\$selected_model")' "$ROOT/alt-claude-core" || { echo "Falha: Codex não deixa /model trocar o modelo durante a sessão" >&2; exit 1; }
+grep -q 'unset ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL' "$ROOT/alt-claude-core" || { echo "Falha: Codex continua fixando o modelo por variáveis de ambiente" >&2; exit 1; }
+grep -q '"behavesAs": "claude-sonnet-5"' "$ROOT/alt-claude-core" || { echo "Falha: modelos do gateway não recebem perfil de capacidades reconhecido" >&2; exit 1; }
+grep -q 'CLAUDE_CODE_MAX_CONTEXT_TOKENS="\$context_window"' "$ROOT/alt-claude-core" || { echo "Falha: Codex continua assumindo contexto de 1M sem consultar o gateway" >&2; exit 1; }
 
 cat >"$TMP/fake-alt-claude" <<'EOF'
 #!/usr/bin/env bash
@@ -36,6 +42,19 @@ EOF
 chmod +x "$TMP/fake-alt-claude"
 
 PATH="$BIN_DIR:$PATH" ALT_CLAUDE_INSTALL_DIR="$BIN_DIR" ALT_CLAUDE_DATA_DIR="$DATA_DIR" bash "$ROOT/install.sh" >/dev/null
+[[ ! -e "$BIN_DIR/alt-claude-laguna" ]] || { echo "Falha: alias de perfil instalado por padrão" >&2; exit 1; }
+
+# Missing credentials must identify the provider, exact file, required key and
+# the durable documentation example.
+set +e
+ALT_CLAUDE_CREDENTIALS_DIR="$CREDS" "$BIN_DIR/alt-claude" --use groq -p ping >/dev/null 2>"$TMP/missing-credential.err"
+missing_credential_status=$?
+set -e
+[[ $missing_credential_status -eq 1 ]] || { echo "Falha: provider sem credencial deveria falhar" >&2; exit 1; }
+grep -q "provider 'groq'" "$TMP/missing-credential.err"
+grep -q "$CREDS/groq.env" "$TMP/missing-credential.err"
+grep -q 'GROQ_API_KEY' "$TMP/missing-credential.err"
+grep -q 'docs/credentials.md' "$TMP/missing-credential.err"
 
 # Unified help must cover the whole product, not just the legacy core.
 help="$($BIN_DIR/alt-claude --help)"
@@ -46,7 +65,7 @@ grep -q 'AJUDA POR ASSUNTO' <<<"$help"
 grep -q -- '--list-performance' <<<"$help"
 $BIN_DIR/alt-claude help performance | grep -q 'microtestes determinísticos'
 $BIN_DIR/alt-claude help policy | grep -q 'policy init sensitive'
-$BIN_DIR/alt-claude help compact | grep -q 'handoff Markdown OFFLINE'
+$BIN_DIR/alt-claude help compact | grep -q 'handoff Markdown SEM chamar'
 
 # Normal forwarding: a healthy free route stays on the requested free model.
 printf 'OPENROUTER_API_KEY=test-key\n' >"$CREDS/openrouter.env"
@@ -70,7 +89,7 @@ ALT_CLAUDE_BIN="$TMP/fake-alt-claude" \
 ALT_CLAUDE_TEST_CAPTURE="$CAPTURE" \
 ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
 ALT_CLAUDE_CREDENTIALS_DIR="$CREDS" \
-    "$BIN_DIR/alt-claude-laguna" --yolo --resume session-123
+    "$BIN_DIR/alt-claude" --profile laguna --yolo --resume session-123
 
 expected=$(cat <<'EOF'
 --use
@@ -84,6 +103,39 @@ EOF
 )
 actual="$(cat "$CAPTURE")"
 [[ "$actual" == "$expected" ]] || { echo "Falha no forwarding" >&2; diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true; exit 1; }
+
+# Logical classes are forwarded without leaking the profile's concrete model.
+rm -f "$CAPTURE"
+PATH="$TMP:$PATH" \
+ALT_CLAUDE_BIN="$TMP/fake-alt-claude" \
+ALT_CLAUDE_TEST_CAPTURE="$CAPTURE" \
+ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
+ALT_CLAUDE_CREDENTIALS_DIR="$CREDS" \
+    "$BIN_DIR/alt-claude" --profile north-mini-code --light --resume session-tier
+expected=$(cat <<'EOF'
+--use
+openrouter
+--tier
+light
+--resume
+session-tier
+EOF
+)
+actual="$(cat "$CAPTURE")"
+[[ "$actual" == "$expected" ]] || { echo "Falha no forwarding da classe lógica" >&2; diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true; exit 1; }
+
+# The three shorthand flags are mutually exclusive, and an exact model cannot
+# be combined with a logical class.
+set +e
+PATH="$TMP:$PATH" "$BIN_DIR/alt-claude" --use openrouter --heavy --light >/dev/null 2>"$TMP/tier.err"
+tier_status=$?
+PATH="$TMP:$PATH" "$BIN_DIR/alt-claude" --use openrouter --heavy --model exact/model >/dev/null 2>"$TMP/model-tier.err"
+model_tier_status=$?
+set -e
+[[ $tier_status -eq 1 ]] || { echo "Falha: classes concorrentes deveriam falhar" >&2; exit 1; }
+[[ $model_tier_status -eq 1 ]] || { echo "Falha: --model + classe deveriam falhar" >&2; exit 1; }
+grep -q 'mutuamente excludentes' "$TMP/tier.err"
+grep -q -- '--model e --heavy/--medium/--light' "$TMP/model-tier.err"
 
 # A free profile must fail closed by default: no implicit Codex/Copilot fallback.
 cat >"$TMP/curl" <<'EOF'
@@ -103,7 +155,7 @@ ALT_CLAUDE_BIN="$TMP/fake-alt-claude" \
 ALT_CLAUDE_TEST_CAPTURE="$CAPTURE" \
 ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
 ALT_CLAUDE_CREDENTIALS_DIR="$CREDS" \
-    "$BIN_DIR/alt-claude-nemotron" --yolo --resume session-456 >"$TMP/free-fail.out" 2>"$TMP/free-fail.err"
+    "$BIN_DIR/alt-claude" --profile nemotron --yolo --resume session-456 >"$TMP/free-fail.out" 2>"$TMP/free-fail.err"
 free_status=$?
 set -e
 
@@ -118,7 +170,7 @@ ALT_CLAUDE_BIN="$TMP/fake-alt-claude" \
 ALT_CLAUDE_TEST_CAPTURE="$CAPTURE" \
 ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
 ALT_CLAUDE_CREDENTIALS_DIR="$CREDS" \
-    "$BIN_DIR/alt-claude-nemotron" --yolo --resume session-456 >/dev/null 2>&1
+    "$BIN_DIR/alt-claude" --profile nemotron --yolo --resume session-456 >/dev/null 2>&1
 
 fallback_expected=$(cat <<'EOF'
 --use
@@ -164,7 +216,7 @@ for sid in session-quota-1 session-quota-2; do
     ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
     ALT_CLAUDE_CREDENTIALS_DIR="$CREDS" \
     ALT_CLAUDE_STATE_DIR="$STATE_DIR" \
-        "$BIN_DIR/alt-claude-nemotron" --resume "$sid" >"$TMP/quota-$sid.out" 2>"$TMP/quota-$sid.err"
+        "$BIN_DIR/alt-claude" --profile nemotron --resume "$sid" >"$TMP/quota-$sid.out" 2>"$TMP/quota-$sid.err"
     quota_status=$?
     set -e
     [[ $quota_status -eq 75 ]] || { echo "Falha: quota free esgotada deveria retornar 75" >&2; exit 1; }
@@ -372,7 +424,7 @@ set +e
 ALT_CLAUDE_STATE_DIR="$MODEL_STATE_DIR" ALT_CLAUDE_CONFIG_DIR="$MODEL_CONFIG_DIR" \
 ALT_CLAUDE_BIN="$TMP/fake-alt-claude" ALT_CLAUDE_TEST_CAPTURE="$CAPTURE" \
 ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
-    "$BIN_DIR/alt-claude-north-mini-code" "ping" >/dev/null 2>"$TMP/disabled.err"
+    "$BIN_DIR/alt-claude" --profile north-mini-code "ping" >/dev/null 2>"$TMP/disabled.err"
 disabled_status=$?
 set -e
 [[ $disabled_status -eq 78 ]] || { echo "Falha: modelo disabled deveria bloquear uso" >&2; exit 1; }
@@ -398,7 +450,7 @@ ALT_CLAUDE_NO_FALLBACK=1 \
 ALT_CLAUDE_BIN="$TMP/fake-alt-claude" \
 ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
 ALT_CLAUDE_COMPACTOR="$BIN_DIR/alt-claude-session-compact" \
-    "$BIN_DIR/alt-claude-north-mini-code" --resume "$SESSION_ID" >/dev/null 2>"$TMP/guard.err"
+    "$BIN_DIR/alt-claude" --profile north-mini-code --resume "$SESSION_ID" >/dev/null 2>"$TMP/guard.err"
 guard_status=$?
 set -e
 [[ $guard_status -eq 75 ]] || { echo "Falha: context guard deveria retornar 75, retornou $guard_status" >&2; cat "$TMP/guard.err" >&2; exit 1; }
@@ -622,7 +674,7 @@ set +e
 ALT_CLAUDE_STATE_DIR="$MODEL_STATE_DIR" ALT_CLAUDE_CONFIG_DIR="$MODEL_CONFIG_DIR" \
 ALT_CLAUDE_BIN="$TMP/fake-alt-claude" ALT_CLAUDE_TEST_CAPTURE="$CAPTURE" \
 ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
-    "$BIN_DIR/alt-claude-north-mini-code" "ping" >/dev/null 2>"$TMP/disabled.err"
+    "$BIN_DIR/alt-claude" --profile north-mini-code "ping" >/dev/null 2>"$TMP/disabled.err"
 disabled_status=$?
 set -e
 [[ $disabled_status -eq 78 ]] || { echo "Falha: modelo disabled deveria bloquear uso" >&2; exit 1; }
@@ -648,7 +700,7 @@ ALT_CLAUDE_NO_FALLBACK=1 \
 ALT_CLAUDE_BIN="$TMP/fake-alt-claude" \
 ALT_CLAUDE_PROFILE_DIR="$DATA_DIR/profiles" \
 ALT_CLAUDE_COMPACTOR="$BIN_DIR/alt-claude-session-compact" \
-    "$BIN_DIR/alt-claude-north-mini-code" --resume "$SESSION_ID" >/dev/null 2>"$TMP/guard.err"
+    "$BIN_DIR/alt-claude" --profile north-mini-code --resume "$SESSION_ID" >/dev/null 2>"$TMP/guard.err"
 guard_status=$?
 set -e
 [[ $guard_status -eq 75 ]] || { echo "Falha: context guard deveria retornar 75, retornou $guard_status" >&2; cat "$TMP/guard.err" >&2; exit 1; }

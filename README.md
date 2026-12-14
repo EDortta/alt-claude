@@ -2,7 +2,7 @@
 
 Unified Claude Code launcher for alternative providers and model profiles.
 
-The preferred interface is one command:
+The public interface is one command:
 
 ```bash
 alt-claude --profile north-mini-code --yolo
@@ -12,7 +12,11 @@ alt-claude compact SESSION_ID
 alt-claude policy show
 ```
 
-Compatibility launchers such as `alt-claude-north-mini-code` remain installed and delegate to the same core.
+Compatibility launchers are not installed by default. To install them deliberately:
+
+```bash
+ALT_CLAUDE_INSTALL_COMPAT_ALIASES=1 ./install.sh
+```
 
 ## Help
 
@@ -41,7 +45,7 @@ cd alt-claude
 ./install.sh
 ```
 
-The installer places the dispatcher, provider core, profile dispatcher, offline session compactor and policy helper under `~/.local/bin/`, and copies declarative profiles to `~/.local/share/alt-claude/profiles/`.
+The installer places the dispatcher, provider core, profile dispatcher, offline session compactor and policy helper under `~/.local/bin/`, and copies declarative profiles to `~/.local/share/alt-claude/profiles/`. A provider profile may remain valid even when its local credential is absent; launching it then explains the exact credential file and documentation example required.
 
 ## Common flags
 
@@ -258,7 +262,7 @@ before Claude Code starts. Auto mode remains available, but classifier checks us
 
 ## Grok through Claude Code
 
-`alt-claude-grok` keeps the Claude Code console while sending inference to the xAI API through a local bridge:
+`alt-claude --use grok` keeps the Claude Code console while sending inference to the xAI API through a local bridge:
 
 ```text
 Claude Code -> localhost:8787 -> xAI API
@@ -267,8 +271,7 @@ Claude Code -> localhost:8787 -> xAI API
 The default profile uses the coding-oriented `grok-build-0.1`. Override it explicitly when needed:
 
 ```bash
-alt-claude-grok
-alt-claude-grok --model grok-4.7
+alt-claude --use grok
 alt-claude --use grok --model grok-4.7
 ```
 
@@ -283,10 +286,21 @@ alt-claude --use copilot
 alt-claude --use codex --yolo
 alt-claude --use grok --model grok-build-0.1
 alt-claude --use openrouter --model <provider/model>
+alt-claude --use codex --heavy
+alt-claude --use copilot --medium
+alt-claude --profile north-mini-code --light
 alt-claude --usage
 ```
 
 `--user` remains accepted as a compatibility alias for `--use`.
+
+### Stable model classes
+
+`--heavy`, `--medium` and `--light` are mutually exclusive logical classes.
+`alt-claude` translates the selected class into a provider-specific model ID;
+the translation is centralized in `model-tiers.conf`, so model renames do not
+change calling scripts. `--tier heavy|medium|light` is the equivalent explicit
+form. These options cannot be combined with an explicit `--model`.
 
 ## Local worker capacity
 
@@ -316,8 +330,8 @@ See [docs/credentials.md](docs/credentials.md), [docs/providers.md](docs/provide
 Use the same non-interactive style already supported by Claude Code:
 
 ```bash
-alt-claude-grok -p "Responda somente OK" --output-format json
-alt-claude-north-mini-code -p "Responda somente OK" --output-format json
+alt-claude --use grok -p "Responda somente OK" --output-format json
+alt-claude --profile north-mini-code -p "Responda somente OK" --output-format json
 alt-claude --use codex -p "Responda somente OK" --output-format json
 alt-claude --use copilot -p "Responda somente OK" --output-format json
 ```

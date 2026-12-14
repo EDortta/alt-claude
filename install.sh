@@ -16,6 +16,7 @@ mkdir -p "$TARGET_DIR" "$PROFILE_DIR"
 install -m 0755 "$ROOT/alt-claude" "$TARGET_DIR/alt-claude"
 install -m 0755 "$ROOT/alt-claude-core" "$TARGET_DIR/alt-claude-core"
 install -m 0755 "$ROOT/alt-claude-profile" "$TARGET_DIR/alt-claude-profile"
+install -m 0644 "$ROOT/model-tiers.conf" "$TARGET_DIR/model-tiers.conf"
 install -m 0755 "$ROOT/tools/session-compact.py" "$TARGET_DIR/alt-claude-session-compact"
 install -m 0755 "$ROOT/tools/project-policy.py" "$TARGET_DIR/alt-claude-policy"
 install -m 0755 "$ROOT/tools/usage-report.py" "$TARGET_DIR/alt-claude-usage"
@@ -48,14 +49,19 @@ for source in "${profiles[@]}"; do
     install -m 0644 "$source" "$PROFILE_DIR/$name.env"
 
     launcher="$TARGET_DIR/alt-claude-$name"
-    cat >"$launcher" <<EOF
+    if [[ "${ALT_CLAUDE_INSTALL_COMPAT_ALIASES:-0}" == "1" ]]; then
+        cat >"$launcher" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 SELF_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 exec "\$SELF_DIR/alt-claude" --profile "$name" "\$@"
 EOF
-    chmod 0755 "$launcher"
-    printf 'Instalado: %s -> perfil %s\n' "$launcher" "$name"
+        chmod 0755 "$launcher"
+        printf 'Compatibilidade instalada: %s -> perfil %s\n' "$launcher" "$name"
+    elif [[ -f "$launcher" ]] && grep -q -- "--profile[[:space:]]*\"$name\"" "$launcher" 2>/dev/null; then
+        rm -f "$launcher"
+        printf 'Alias legado removido: %s\n' "$launcher"
+    fi
 done
 
 case ":${PATH:-}:" in
@@ -64,6 +70,11 @@ case ":${PATH:-}:" in
 esac
 
 printf '\nPerfis instalados em: %s\n' "$PROFILE_DIR"
+if [[ "${ALT_CLAUDE_INSTALL_COMPAT_ALIASES:-0}" == "1" ]]; then
+    printf 'Aliases de compatibilidade: habilitados\n'
+else
+    printf 'Aliases de compatibilidade: desabilitados (use ALT_CLAUDE_INSTALL_COMPAT_ALIASES=1 para habilitar)\n'
+fi
 printf 'Uso principal: alt-claude --profile <perfil> [--yolo] [--resume SESSION_ID]\n'
 printf 'Quota/saúde: alt-claude --usage\n'
 printf 'Ajuda de chaves: alt-claude help keys\n'

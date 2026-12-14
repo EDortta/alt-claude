@@ -113,6 +113,8 @@ def cmd_record_use(args: argparse.Namespace) -> int:
         "model": args.model,
         "route": args.route or args.provider,
     }
+    if args.tier:
+        event["tier"] = args.tier
     if root is not None:
         event["project_key"] = project_key(root)
         event["project_root"] = str(root)
@@ -245,6 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--provider", required=True)
     q.add_argument("--model", required=True)
     q.add_argument("--route", default="")
+    q.add_argument("--tier", default="")
     q.set_defaults(func=cmd_record_use)
 
     q = sub.add_parser("last-model")

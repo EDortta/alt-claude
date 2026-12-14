@@ -15,9 +15,9 @@ Unknown Claude Code options are forwarded unchanged.
 Every generated `alt-claude-*` launcher uses the same core parser:
 
 ```bash
-alt-claude-laguna --yolo
-alt-claude-nemotron --resume SESSION_ID
-alt-claude-nex-pro --yolo --resume SESSION_ID
+alt-claude --profile laguna --yolo
+alt-claude --profile nemotron --resume SESSION_ID
+alt-claude --profile nex-pro --yolo --resume SESSION_ID
 ```
 
 `--yolo` maps to Claude Code's `--dangerously-skip-permissions`.

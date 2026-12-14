@@ -2,7 +2,7 @@
 
 ## CLI and profiles
 
-- Keep `alt-claude` as the public entry point and provider execution in [`alt-claude-core`](../alt-claude-core). Generate compatibility launchers through [the installer](../install.sh).
+- Keep `alt-claude` as the public entry point and provider execution in [`alt-claude-core`](../alt-claude-core). Compatibility launchers are opt-in through [the installer](../install.sh).
 - Add model variants as `profiles/*.env` files. Declare the provider, model, lifecycle status, privacy class, context window, safe resume threshold, and auto-compaction percentage. Use only trusted profile files because Bash sources them.
 - Preserve forwarding for `--resume` and Claude Code options. Keep the `--yolo` mapping in the shared core and keep help consistent with behavior.
 - Promote an experimental profile only after repeated real repository work. Recheck live catalog availability, price, and context when changing free OpenRouter profiles.

@@ -862,12 +862,19 @@ for item in obj.get("data", []):
     if not isinstance(item, dict):
         continue
     mid=item.get("id")
-    if not isinstance(mid, str) or not mid.startswith("codex/"):
+    if not isinstance(mid, str) or not mid:
         continue
     if "image" in mid.lower():
         continue
-    ids.append(mid)
+    # Recent copilot-api releases expose Codex IDs without the provider
+    # namespace (for example gpt-5.6-terra). Claude Code needs the
+    # namespace in the model ID sent to the Anthropic-compatible endpoint.
+    ids.append(mid if mid.startswith("codex/") else f"codex/{mid}")
 preferred=(
+    "codex/gpt-5.6-terra",
+    "codex/gpt-5.6-sol",
+    "codex/gpt-5.6-luna",
+    "codex/gpt-6-luna",
     "codex/my-claude-gpt-5.6-terra[1m]",
     "codex/my-claude-gpt-5.6-sol[1m]",
     "codex/my-claude-gpt-5.6-luna[1m]",

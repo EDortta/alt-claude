@@ -1218,7 +1218,7 @@ start_nvidia() {
 }
 
 start_kilo() {
-    start_openai_compat kilo "https://api.kilo.ai/api/gateway" "" "cohere/north-mini-code:free" "${ALT_CLAUDE_KILO_PORT:-8795}"
+    start_openai_compat kilo "https://api.kilo.ai/api/gateway" "" "kilo-auto/free" "${ALT_CLAUDE_KILO_PORT:-8795}"
 }
 
 start_freeinference() {

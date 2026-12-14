@@ -36,7 +36,9 @@ The first provider-diversification block intentionally avoids relying on OpenRou
 - `cohere` -> `north-mini-code-1-0` through Cohere's OpenAI compatibility API.
 - `google` -> `gemini-3.8-flash` through Google AI Studio's OpenAI compatibility API.
 - `nvidia` -> `deepseek-ai/deepseek-v4.1-flash` through NVIDIA NIM's OpenAI-compatible endpoint.
-- `kilo` -> `cohere/north-mini-code:free` through Kilo's anonymous free gateway.
+- `kilo` -> `kilo-auto/free` through Kilo's anonymous free gateway. Kilo
+  dynamically rotates the underlying free models; prompts may be logged or used
+  by upstream providers, so this route is not suitable for sensitive code.
 - `freeinference` -> `glm-5.3-flash` through FreeInference's native Anthropic-compatible endpoint.
 - `aihubmix` -> `coding-glm-5.3-flash-free` through AIHubMix's native Anthropic-compatible endpoint.
 
